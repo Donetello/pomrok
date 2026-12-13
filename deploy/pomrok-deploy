@@ -44,8 +44,9 @@ stays_healthy() {
   before="$(restarts)" || { say "a container is missing"; return 1; }
   sleep "$STABLE_FOR"
   [ "$(restarts)" = "$before" ] || { say "a container restarted shortly after the start"; return 1; }
+  # Docker keeps calling a container healthy for a minute of failed checks, so the failures count too. One is forgiven.
   for service in api web; do
-    [ "$(docker inspect --format '{{.State.Health.Status}}' "$(container "$service")")" = healthy ] || {
+    [[ "$(docker inspect --format '{{.State.Health.Status}} {{.State.Health.FailingStreak}}' "$(container "$service")")" == "healthy "[01] ]] || {
       say "$service did not stay healthy"
       return 1
     }
@@ -72,8 +73,15 @@ save_logs() {
   done
 }
 
+# Without state.toml the game would start with no players and look healthy.
+player_data() {
+  local data
+  data="$(docker volume inspect --format '{{.Mountpoint}}' "$VOLUME" 2>/dev/null)" && [ -s "$data/state.toml" ] && echo "$data"
+}
+
 restore() {
   local current
+  player_data >/dev/null || { say "there is no state.toml in the volume $VOLUME"; return 1; }
   current="$(readlink --canonicalize-existing "$ROOT/current")" || { say "there is no recorded release"; return 1; }
   start "$current"
 }
@@ -90,7 +98,7 @@ matches_record() {
 }
 
 release() {
-  local first="$1" line api web sum extra data stamp folder
+  local first="$1" line api web sum extra data stamp folder api_image web_image
   # --- Checks. Until "From here on", nothing that runs is touched.
   IFS= read -r -t 10 line || stop "no input"
   read -r api web sum extra <<< "$line"
@@ -104,13 +112,15 @@ release() {
   [ "$(sha256sum "$ROOT/compose.yaml" | cut -d ' ' -f 1)" = "$sum" ] ||
     stop "$ROOT/compose.yaml differs from deploy/compose.yaml in this commit; the owner must install the new one"
 
-  data="$(docker volume inspect --format '{{.Mountpoint}}' "$VOLUME" 2>/dev/null)" || stop "the volume $VOLUME does not exist"
-  [ -s "$data/state.toml" ] || stop "there is no state.toml in $VOLUME; the game would start with no players"
+  data="$(player_data)" || stop "there is no state.toml in the volume $VOLUME; the game would start with no players"
   if [ "$first" = yes ]; then
     [ ! -e "$ROOT/current" ] || stop "a release already exists; use \"release\""
   else
     [ -e "$ROOT/current/images.env" ] || stop "there is no version to return to; the owner must run \"first\""
     matches_record || stop "the containers are missing or were changed by hand; check them, then run \"pomrok-deploy restore\""
+    # A container in a crash loop counts as running, so a fix can still be released over it.
+    [ "$(docker inspect --format '{{.State.Running}}' "$(container api)")" = true ] ||
+      stop "the bot was stopped by hand or by a crash of the host; if it should run, use \"pomrok-deploy restore\""
   fi
   curl --silent --output /dev/null --max-time 10 --retry 2 "$TELEGRAM_URL" || stop "Telegram does not answer"
 
@@ -118,14 +128,19 @@ release() {
   folder="$ROOT/releases/$stamp"
   { mkdir -p "$ROOT/releases" && mkdir "$folder"; } || stop "cannot create $folder"
   LOG="$folder/deploy.log"
-  cp "$ROOT/compose.yaml" "$folder/compose.yaml"
-  printf 'POMROK_API_IMAGE=%s/pomrok/api@%s\nPOMROK_WEB_IMAGE=%s/pomrok/web@%s\n' "$REGISTRY" "$api" "$REGISTRY" "$web" > "$folder/images.env"
-  if [ "$first" = yes ]; then echo "# first release" > "$folder/previous.env"; else cp "$ROOT/current/images.env" "$folder/previous.env"; fi
+  api_image="$REGISTRY/pomrok/api@$api" web_image="$REGISTRY/pomrok/web@$web"
+  {
+    cp "$ROOT/compose.yaml" "$folder/compose.yaml" &&
+      printf 'POMROK_API_IMAGE=%s\nPOMROK_WEB_IMAGE=%s\n' "$api_image" "$web_image" > "$folder/images.env" &&
+      if [ "$first" = yes ]; then echo "# first release" > "$folder/previous.env"; else cp "$ROOT/current/images.env" "$folder/previous.env"; fi
+  } || stop "cannot write to $folder"
   say "release $stamp"
   say "new: api $api, web $web"
   say "previous: $(paste -sd ' ' "$folder/previous.env")"
   compose "$folder" config --quiet 2>> "$LOG" || stop "the Compose settings are not valid; is the bot token in $ROOT/.env?"
-  compose "$folder" pull --quiet api web >> "$LOG" 2>&1 || stop "cannot pull the images; see $LOG"
+  # Images that are already here need no registry, so a return to an older version works while Harbor is down.
+  docker image inspect "$api_image" "$web_image" >/dev/null 2>&1 ||
+    compose "$folder" pull --quiet api web >> "$LOG" 2>&1 || stop "cannot pull the images; see $LOG"
 
   # --- From here on, the release must end with a running version, even if the caller is gone.
   trap '' HUP INT TERM PIPE

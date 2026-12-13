@@ -6,7 +6,9 @@ set -euo pipefail
 rm -f images.digest
 DOCKER_CONFIG="$(mktemp -d)"
 export DOCKER_CONFIG
-trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+repository="" tag=""
+# After a failed push the local name would stay for good and fill the disk that Harbor uses too.
+trap 'rm -rf "$DOCKER_CONFIG"; [ -z "$repository" ] || docker image rm "$repository:$tag" >/dev/null 2>&1 || true' EXIT
 printf '%s' "$REG_PSW" | docker login --username "$REG_USR" --password-stdin "$HARBOR_REGISTRY" >/dev/null 2>&1 ||
   { echo "Harbor at $HARBOR_REGISTRY refused the login or does not answer." >&2; exit 1; }
 

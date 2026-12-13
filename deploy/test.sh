@@ -55,7 +55,7 @@ A1="$(image api good 1)"; W1="$(image web good 1)"
 A2="$(image api good 2)"; W2="$(image web good 2)"
 A3="$(image api good 3)"; W3="$(image web good 3)"
 NEVER="$(image api never-healthy 1)"; CRASH="$(image api crash 1)"; DIES="$(image api dies-later 1)"
-WRITES="$(image api writes-then-fails 1)"; NO_GAME="$(image web no-game 1)"; PICKY="$(image api needs-file 1)"
+WRITES="$(image api writes-then-fails 1)"; NO_GAME="$(image web no-game 1)"; PICKY="$(image api needs-file 1)"; TURNS_BAD="$(image api turns-bad 1)"
 MISSING="sha256:$(printf '0%.0s' {1..64})"
 
 title "Refuses the first release when something is missing"
@@ -125,6 +125,7 @@ broken() { # <title> <api> <web>
 broken "never healthy" "$NEVER" "$W3"
 broken "crashes at start" "$CRASH" "$W3"
 broken "dies after becoming healthy" "$DIES" "$W3"
+broken "fails after becoming healthy, without exiting" "$TURNS_BAD" "$W3"
 broken "web page without the game" "$A3" "$NO_GAME"
 broken "writes player data and fails" "$WRITES" "$W3"
 check "data written since the copy is kept" "$(grep -c 'written by the new version' "$DATA/state.toml")" 1
@@ -136,6 +137,25 @@ deploy 20 release "$NEVER $W3 $sum"
 wait
 check "version 2 runs" "$(running)" "$(up "$A2" "$W2")"
 docker start registry >/dev/null; cp /tmp/deploy.conf "$ROOT/deploy.conf"; sleep 2
+
+title "Returns by hand to images that are on the host, without the registry"
+docker stop registry >/dev/null
+printf 'REGISTRY=localhost:5000\nTELEGRAM_URL=http://localhost:3000/\n' > "$ROOT/deploy.conf"
+deploy 0 release "$A1 $W1 $sum"
+deploy 0 release "$A2 $W2 $sum"
+docker start registry >/dev/null; cp /tmp/deploy.conf "$ROOT/deploy.conf"; sleep 2
+
+title "Leaves a bot alone that was stopped by hand"
+docker stop pomrok-api-1 >/dev/null
+deploy 10 release "$A3 $W3 $sum"
+check "the bot is still stopped" "$(docker inspect --format '{{.State.Status}}' pomrok-api-1)" exited
+mv "$DATA/state.toml" /tmp/state.toml
+deploy 30 restore ""
+check "the reason is player data" "$(grep -c 'state.toml' /tmp/output)" 1
+check "no bot was started without player data" "$(docker inspect --format '{{.State.Status}}' pomrok-api-1)" exited
+mv /tmp/state.toml "$DATA/state.toml"
+deploy 0 restore ""
+check "version 2 runs" "$(running)" "$(up "$A2" "$W2")"
 
 title "Refuses a second release at the same time"
 (printf '%s\n' "$A3 $W3 $sum" | pomrok-deploy release >/tmp/first-output 2>&1; echo $? > /tmp/first-code) &
