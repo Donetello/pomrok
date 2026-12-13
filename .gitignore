@@ -10,3 +10,6 @@ coverage/
 .env.*
 !.env.example
 data/
+reports/
+images.digest
+deploy-report.txt
