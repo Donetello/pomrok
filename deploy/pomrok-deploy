@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Releases Pomrok on the Docker host and returns to the previous version when the new one does not work.
+# Installed as /usr/local/sbin/pomrok-deploy and run as root. Jenkins may run only "pomrok-deploy release".
+#
+#   release   read "<api digest> <web digest> <sha256 of compose.yaml>" from stdin and release it
+#   first     the same, for the very first release: there is no version to return to
+#   restore   start the recorded current release again
+#   status    show the current release and the containers
+#
+# Exit codes: 0 works; 10 stopped, nothing was changed; 20 failed, the previous version is back;
+# 30 failed and the previous version is not running.
+#
+# /srv/pomrok holds compose.yaml, .env (bot token), deploy.conf (REGISTRY=<address of Harbor>) and releases/.
+# Nothing here deletes player data, copies of it, or images.
+set -euo pipefail
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+
+ROOT=/srv/pomrok
+VOLUME=pomrok_game-data
+HEALTH_TIMEOUT=120 # seconds until both services must be healthy
+STABLE_FOR=20      # seconds they must then stay healthy
+LOG=/dev/null
+
+# The caller may disappear in the middle of a release, so a failed write must not stop it.
+say() { printf 'pomrok-deploy: %s\n' "$*" 2>/dev/null || true; printf '%s %s\n' "$(date +%T)" "$*" >> "$LOG" || true; }
+stop() { say "STOPPED, nothing was changed: $*"; exit 10; }
+
+# compose <release folder> <arguments>: uses the Compose file and the images recorded in that release
+compose() {
+  local release="$1"
+  shift
+  docker compose --project-name pomrok --project-directory "$ROOT" --file "$release/compose.yaml" \
+    --env-file "$ROOT/.env" --env-file "$release/images.env" "$@"
+}
+
+container() { docker ps --all --quiet --filter label=com.docker.compose.project=pomrok --filter "label=com.docker.compose.service=$1"; }
+
+# A container counts its restarts for its whole life, so only a new restart matters.
+restarts() { docker inspect --format '{{.Name}} {{.Id}} {{.RestartCount}}' "$(container api)" "$(container web)" 2>> "$LOG"; }
+
+stays_healthy() {
+  local before service
+  before="$(restarts)" || { say "a container is missing"; return 1; }
+  sleep "$STABLE_FOR"
+  [ "$(restarts)" = "$before" ] || { say "a container restarted shortly after the start"; return 1; }
+  for service in api web; do
+    [ "$(docker inspect --format '{{.State.Health.Status}}' "$(container "$service")")" = healthy ] || {
+      say "$service did not stay healthy"
+      return 1
+    }
+  done
+}
+
+# Runs inside "if", where "set -e" is off, so every step returns its own failure.
+start() {
+  local release="$1" page
+  compose "$release" up --detach --no-build --wait --wait-timeout "$HEALTH_TIMEOUT" api web >> "$LOG" 2>&1 || {
+    say "the services did not become healthy in time"
+    return 1
+  }
+  stays_healthy || return 1
+  # The page answers 200 even without the game; this element is there only when the game's API answered.
+  page="$(curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3000/ 2>> "$LOG")" || { say "the web page does not open"; return 1; }
+  [[ "$page" == *'id="battleground"'* ]] || { say "the web page opens without the game"; return 1; }
+}
+
+save_logs() {
+  local service
+  for service in api web; do
+    docker logs --tail 500 "$(container "$service")" > "$1/$service.log" 2>&1 || true
+  done
+}
+
+restore() {
+  local current
+  current="$(readlink --canonicalize-existing "$ROOT/current")" || { say "there is no recorded release"; return 1; }
+  start "$current"
+}
+
+# Compose writes the digest into the container's settings, so this is what really runs.
+matches_record() {
+  local service id image variable
+  for service in api web; do
+    id="$(container "$service")"
+    image="$(docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null)" || return 1
+    variable="POMROK_${service^^}_IMAGE"
+    grep -qxF "$variable=$image" "$ROOT/current/images.env" || return 1
+  done
+}
+
+release() {
+  local first="$1" line api web sum extra data stamp folder
+  # --- Checks. Until "From here on", nothing that runs is touched.
+  IFS= read -r -t 10 line || stop "no input"
+  read -r api web sum extra <<< "$line"
+  [[ "$api" =~ ^sha256:[0-9a-f]{64}$ && "$web" =~ ^sha256:[0-9a-f]{64}$ && "$sum" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] ||
+    stop "expected two image digests and a checksum"
+
+  REGISTRY="" TELEGRAM_URL=https://api.telegram.org/
+  # shellcheck source=/dev/null
+  . "$ROOT/deploy.conf" || stop "cannot read $ROOT/deploy.conf"
+  [ -n "$REGISTRY" ] || stop "REGISTRY is not set in $ROOT/deploy.conf"
+  [ "$(sha256sum "$ROOT/compose.yaml" | cut -d ' ' -f 1)" = "$sum" ] ||
+    stop "$ROOT/compose.yaml differs from deploy/compose.yaml in this commit; the owner must install the new one"
+
+  data="$(docker volume inspect --format '{{.Mountpoint}}' "$VOLUME" 2>/dev/null)" || stop "the volume $VOLUME does not exist"
+  [ -s "$data/state.toml" ] || stop "there is no state.toml in $VOLUME; the game would start with no players"
+  if [ "$first" = yes ]; then
+    [ ! -e "$ROOT/current" ] || stop "a release already exists; use \"release\""
+  else
+    [ -e "$ROOT/current/images.env" ] || stop "there is no version to return to; the owner must run \"first\""
+    matches_record || stop "the containers are missing or were changed by hand; check them, then run \"pomrok-deploy restore\""
+  fi
+  curl --silent --output /dev/null --max-time 10 --retry 2 "$TELEGRAM_URL" || stop "Telegram does not answer"
+
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  folder="$ROOT/releases/$stamp"
+  { mkdir -p "$ROOT/releases" && mkdir "$folder"; } || stop "cannot create $folder"
+  LOG="$folder/deploy.log"
+  cp "$ROOT/compose.yaml" "$folder/compose.yaml"
+  printf 'POMROK_API_IMAGE=%s/pomrok/api@%s\nPOMROK_WEB_IMAGE=%s/pomrok/web@%s\n' "$REGISTRY" "$api" "$REGISTRY" "$web" > "$folder/images.env"
+  if [ "$first" = yes ]; then echo "# first release" > "$folder/previous.env"; else cp "$ROOT/current/images.env" "$folder/previous.env"; fi
+  say "release $stamp"
+  say "new: api $api, web $web"
+  say "previous: $(paste -sd ' ' "$folder/previous.env")"
+  compose "$folder" config --quiet 2>> "$LOG" || stop "the Compose settings are not valid; is the bot token in $ROOT/.env?"
+  compose "$folder" pull --quiet api web >> "$LOG" 2>&1 || stop "cannot pull the images; see $LOG"
+
+  # --- From here on, the release must end with a running version, even if the caller is gone.
+  trap '' HUP INT TERM PIPE
+  if copy_data "$folder" "$data" && start "$folder"; then
+    { ln --symbolic --force --no-dereference "releases/$stamp" "$ROOT/current.new" && mv --no-target-directory "$ROOT/current.new" "$ROOT/current"; } ||
+      { say "FAILED: the new version works, but it could not be recorded as current"; exit 30; }
+    say "OK: the new version works"
+    exit 0
+  fi
+
+  save_logs "$folder"
+  if [ "$first" = yes ]; then
+    compose "$folder" stop >> "$LOG" 2>&1 || true
+    say "FAILED: the first release does not work and was stopped; see $folder"
+    exit 30
+  fi
+  say "returning to the previous version"
+  if restore; then
+    say "FAILED: the new version does not work, the previous one is back; see $folder"
+    exit 20
+  fi
+  say "FAILED: the previous version did not come back, the game is down; see $folder"
+  exit 30
+}
+
+# The bot is stopped for the copy, so the copy is exactly what the new version starts with.
+copy_data() {
+  local id
+  id="$(container api)"
+  if [ -n "$id" ]; then
+    docker stop "$id" >> "$LOG" 2>&1 || { say "the bot could not be stopped"; return 1; }
+  fi
+  { cp --preserve "$2/state.toml" "$1/state.toml" && cmp -s "$2/state.toml" "$1/state.toml"; } || { say "player data could not be copied"; return 1; }
+  say "player data copied to $1/state.toml"
+}
+
+lock() {
+  exec 9> /run/pomrok-deploy.lock
+  flock --nonblock 9 || stop "another release is running"
+}
+
+[ "$(id -u)" = 0 ] || stop "run it as root"
+case "${1:-}" in
+  release) lock; release no ;;
+  first) lock; release yes ;;
+  restore)
+    lock
+    LOG="$ROOT/restore.log"
+    trap '' HUP INT TERM PIPE
+    if restore; then say "OK: the recorded release runs"; else say "FAILED: it does not work; see $LOG"; exit 30; fi
+    ;;
+  status)
+    echo "Current release: $(readlink "$ROOT/current" || echo none)"
+    cat "$ROOT/current/images.env" 2>/dev/null || true
+    docker ps --all --filter label=com.docker.compose.project=pomrok --format 'table {{.Names}}\t{{.Status}}'
+    ;;
+  *) stop "unknown command" ;;
+esac
