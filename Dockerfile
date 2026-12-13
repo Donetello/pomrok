@@ -3,9 +3,12 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-FROM dependencies AS web-build
-ENV NEXT_TELEMETRY_DISABLED=1
+# Used by Jenkins for lint, type check and tests.
+FROM dependencies AS source
 COPY . .
+
+FROM source AS web-build
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 FROM node:24-bookworm-slim AS web
