@@ -1,0 +1,50 @@
+# Production on the Docker host. Images come from Harbor by digest; nothing is built here.
+# Started by deploy/pomrok-deploy, which sets the image variables. For local work use ../compose.yaml.
+name: pomrok
+
+services:
+  api:
+    image: ${POMROK_API_IMAGE:?Set by pomrok-deploy}
+    init: true
+    restart: unless-stopped
+    environment:
+      # Mandatory: without a token /health is always green and a dead bot would look healthy.
+      POMROK_BOT_KEY: ${POMROK_BOT_KEY:?Set the BotFather token in .env}
+    volumes:
+      - game-data:/app/data
+    healthcheck:
+      # Green only after Telegram answered a long poll, which can take 25 seconds.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    logging:
+      driver: local
+
+  web:
+    image: ${POMROK_WEB_IMAGE:?Set by pomrok-deploy}
+    init: true
+    restart: unless-stopped
+    environment:
+      GAME_API_URL: http://api:3001
+    ports:
+      # IPv4 only, for the home network. Do not forward this port on the router.
+      - "0.0.0.0:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging:
+      driver: local
+
+volumes:
+  # External: Compose neither creates an empty one by mistake nor removes it with "down --volumes".
+  game-data:
+    name: pomrok_game-data
+    external: true

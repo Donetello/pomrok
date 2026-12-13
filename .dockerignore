@@ -8,3 +8,8 @@ data
 .env.*
 *.tsbuildinfo
 npm-debug.log*
+reports
+ci
+deploy
+Jenkinsfile
+images.digest
