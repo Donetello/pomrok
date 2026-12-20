@@ -1,0 +1,14 @@
+---
+description: Keep state.toml readable by the previous Pomrok release
+globs: server/{store,telegram-game,telegram,telegram-webhook}.ts
+alwaysApply: false
+---
+
+# state.toml compatibility
+
+Jenkins rollback keeps player data. A new version must write `state.toml` so the previous version can still read it.
+
+- Add optional fields only.
+- Do not rename or delete existing fields.
+- Cover restart and reload in tests when persistence changes.
+- Preserve the Docker volume `game-data`.

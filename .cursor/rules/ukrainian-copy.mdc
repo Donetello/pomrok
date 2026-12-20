@@ -1,0 +1,13 @@
+---
+description: Keep Pomrok player-facing copy in Ukrainian
+globs: **/*.{ts,tsx,toml,md}
+alwaysApply: false
+---
+
+# Ukrainian copy
+
+Player-facing strings stay Ukrainian: Telegram replies, button labels, combat logs, `config/world.toml`, README, and web arena text.
+
+- Match the dry Carpathian tone already in `config/world.toml` and `shared/uk.ts`.
+- Keep combat log phrasing consistent with `server/combat.ts` (`промахується`, `критичного удару`, `ОЗ`).
+- Error messages shown to players stay Ukrainian. Internal test titles may stay English.
