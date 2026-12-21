@@ -198,6 +198,24 @@ test("the first visit requires a hero and keeps that choice after restart", asyn
   assert.equal(reopened.snapshot().players[0].equipment, "heavy");
 });
 
+test("a Telegram flee against a stronger monster ends the dungeon fight", () => {
+  const state: State = { lastUpdateId: -1, players: [], challenges: [], outbox: [] };
+  const player = { user: { id: 31, first_name: "Орися" }, chatId: 31 };
+  handleGameInput(state, world, { ...player, command: "/start" });
+  handleGameInput(state, world, { ...player, callback: "hero:vanguard" });
+  handleGameInput(state, world, { ...player, callback: "dungeon:keep" });
+  const fight = state.fights?.[0];
+  assert.ok(fight);
+  handleGameInput(state, world, { ...player, callback: "act:flee" });
+  assert.equal(fight.pendingLeft, "flee");
+  handleGameInput(state, world, { ...player, callback: "act:timeout" }, (fight.roundDeadline ?? Date.now()) + 1);
+  assert.equal(state.fights?.length ?? 0, 0);
+  assert.match(state.players[0].lastFight?.summary ?? "", /^Втеча/);
+  assert.equal(state.players[0].wins + state.players[0].losses + state.players[0].draws, 0);
+  handleGameInput(state, world, { ...player, command: "/dungeon" });
+  assert.doesNotMatch(state.outbox.at(-1)?.text ?? "", /Спочатку заверши поточний бій/);
+});
+
 test("online search takes the first free opponent and does not name a bot", () => {
   const state: State = { lastUpdateId: -1, players: [], challenges: [], outbox: [] };
   const first = { user: { id: 21, first_name: "Марта", username: "marta" }, chatId: 21 };

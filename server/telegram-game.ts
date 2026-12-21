@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Encounter, Fight, Fighter, Mode, World } from "../shared/game.ts";
 import { combatRules, equipmentOptions, fleeButton, MAX_ROUNDS, MAX_TRICKS, ROUND_WINDOW_MS, roundLabel, trickButtons } from "../shared/uk.ts";
 import {
-  applyEquipment, canUseTrick, encounterAftermath, finishLiveFight, isFightMove,
+  applyEquipment, canUseTrick, encounterAftermath, finishLiveFight, isFightMove, liveFightDone,
   monsterOverwhelms, playLiveRound, startLiveFight, type EquipmentId,
 } from "./combat.ts";
 import { emptyGameTotals } from "./game-totals.ts";
@@ -198,7 +198,7 @@ export function handleGameInput(state: State, world: World, input: GameInput, no
     const report = `Раунд ${saved.live.round}\n\n${roundSteps(saved, saved.live.round)}`;
     if (leftPlayer) say(report, [], leftPlayer.id);
     if (rightPlayer) say(report, [], rightPlayer.id);
-    if (saved.live.left.current <= 0 || saved.live.right.current <= 0 || saved.live.round >= MAX_ROUNDS) {
+    if (liveFightDone(saved.live)) {
       finishFight(saved);
       return;
     }
