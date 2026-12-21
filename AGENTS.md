@@ -10,6 +10,7 @@ Node.js 24. Install with `npm ci`.
 
 | Command | Purpose |
 | --- | --- |
+| `npm run harness` | Agent harness files, skills, and rules |
 | `npm run lint` | ESLint, max warnings 0 |
 | `npm run check` | TypeScript |
 | `npm test` | Vitest (`server/**/*.test.ts`) |
@@ -18,7 +19,7 @@ Node.js 24. Install with `npm ci`.
 | `npm run dev:api` | API on port 3001 |
 | `npm run dev` | Web arena on port 3000 |
 
-Before finishing a code change, run lint, check, test, and build. Follow `pomrok-quality`.
+Before finishing a code change, run harness, lint, check, test, and build. Follow `pomrok-quality`.
 
 ## Layout
 

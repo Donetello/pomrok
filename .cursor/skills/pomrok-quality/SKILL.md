@@ -11,6 +11,7 @@ From the repo root, Node.js 24:
 
 ```
 npm ci
+npm run harness
 npm run lint
 npm run check
 npm test
@@ -21,6 +22,7 @@ Use `npm run test:coverage` when coverage or Sonar is in scope. Tests live only 
 
 ## Pass criteria
 
+- `npm run harness` exits 0
 - ESLint exits 0 with `--max-warnings=0`
 - `tsc --noEmit` is clean
 - Vitest is green, including combat, Telegram, webhook, monitoring, and campfire tests

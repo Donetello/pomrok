@@ -12,6 +12,7 @@
     "build": "next build",
     "start": "next start",
     "start:api": "node --env-file-if-exists=.env server/main.ts",
+    "harness": "node .cursor/scripts/check-harness.mjs",
     "lint": "eslint . --max-warnings=0",
     "check": "tsc --noEmit",
     "test": "vitest run",
