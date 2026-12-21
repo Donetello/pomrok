@@ -52,7 +52,7 @@ export default async function Page() {
           {combatRules.map((rule) => <p key={rule}>{rule}</p>)}
         </details>
       </main>
-      <footer><span>Помрок</span><span>Двобої між гравцями й особистий літопис — у Telegram.</span></footer>
+      <footer><span>Помрок</span><span>Пошук суперника, двобої й особистий літопис — у Telegram.</span></footer>
     </div>
   );
 }

@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { emptyGameTotals } from "./game-totals.ts";
 
+import type { EquipmentId, FightMove, LiveFight } from "./combat.ts";
+
 export type Button = { text: string; callback_data: string };
 export type Delivery = { chatId: number; text: string; keyboard: Button[][]; queuedAt?: number };
 export type Player = {
@@ -16,8 +18,26 @@ export type Player = {
   createdAt?: number;
   lastActiveAt?: number;
   lastFight?: { id: string; language?: "uk"; summary: string; pages: string[] };
+  heroChosen?: boolean;
+  unlockedHeroes?: string[];
+  heroToken?: number;
+  equipment?: EquipmentId;
 };
 export type Challenge = { id: string; from: number; to: number; expires: number };
+export type SavedFight = {
+  id: string;
+  kind: "dungeon" | "duel" | "online";
+  leftId: number;
+  rightPlayerId?: number;
+  botId?: string;
+  encounterMode?: "dungeon" | "bot";
+  encounterId?: string;
+  live: LiveFight;
+  pendingLeft?: FightMove;
+  pendingRight?: FightMove;
+  roundDeadline?: number;
+};
+export type QueueEntry = { playerId: number; since: number };
 
 export type State = {
   lastUpdateId: number;
@@ -27,7 +47,11 @@ export type State = {
   challenges: Challenge[];
   outbox: Delivery[];
   gameTotals?: ReturnType<typeof emptyGameTotals>;
+  fights?: SavedFight[];
+  queue?: QueueEntry[];
 };
+
+export type { EquipmentId, FightMove, LiveFight };
 
 const day = 86_400_000;
 const playerWindows = [{ window: "24h", duration: day }, { window: "7d", duration: 7 * day }];

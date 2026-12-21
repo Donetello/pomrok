@@ -65,6 +65,18 @@ async function startWebhook(client: NonNullable<typeof call>, listener: NonNulla
   }
 }
 
+const expireLoop = call ? (async () => {
+  const { expireDueFights } = await import("./telegram-game.ts");
+  while (!controller.signal.aborted) {
+    try {
+      const state = store.snapshot();
+      if (expireDueFights(state, world)) await store.save(state);
+    } catch (error) {
+      api.log.warn({ message: error instanceof Error ? error.message : "Unknown error" }, "Fight timer will retry");
+    }
+    await delay(1000, undefined, { signal: controller.signal }).catch(() => undefined);
+  }
+})() : undefined;
 const bot = call && webhook ? startWebhook(call, webhook)
   : call
   ? runTelegram(call, store, world, api.log, controller.signal, {
@@ -76,7 +88,7 @@ if (!call) api.log.info("Telegram disabled. Browser practice remains available."
 
 async function shutdown() {
   controller.abort();
-  await Promise.all([bot, api.close(), webhook?.app.close(), metricsServer?.shutdown()]);
+  await Promise.all([bot, expireLoop, api.close(), webhook?.app.close(), metricsServer?.shutdown()]);
 }
 process.once("SIGINT", () => { void shutdown(); });
 process.once("SIGTERM", () => { void shutdown(); });

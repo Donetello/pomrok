@@ -89,6 +89,6 @@ test("the webhook authenticates updates and delivers the menu once across restar
   onTestFinished(() => second.close());
   assert.equal((await second.inject({ ...request, headers })).statusCode, 200);
   assert.equal(replies.length, 1);
-  assert.match(JSON.stringify(replies[0]), /Лісові пригоди/);
+  assert.match(JSON.stringify(replies[0]), /обери героя/);
   assert.equal(restored.snapshot().players.length, 1);
 });

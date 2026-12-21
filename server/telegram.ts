@@ -82,9 +82,9 @@ export async function configureTelegramMenu(call: ReturnType<typeof telegramClie
     { command: "menu", description: "Відкрити меню Помроку" },
     { command: "story", description: "Дізнатися, куди подівся світанок" },
     { command: "dungeon", description: "Рушити в лісову пригоду" },
-    { command: "arena", description: "Обрати суперника для двобою" },
+    { command: "arena", description: "Знайти суперника або викликати на двобій" },
     { command: "challenge", description: "Викликати гравця за іменем @username" },
-    { command: "hero", description: "Обрати героя" },
+    { command: "hero", description: "Зайти до корчми й змінити героя" },
     { command: "profile", description: "Відкрити свій літопис" },
     { command: "help", description: "Прочитати правила бою" },
   ] });
@@ -167,6 +167,9 @@ export async function runTelegram(
       }
 
       if (await deliverTelegramMessage(call, store, logger, metrics)) continue;
+      const timed = store.snapshot();
+      const { expireDueFights } = await import("./telegram-game.ts");
+      if (expireDueFights(timed, world)) await store.save(timed);
 
       const updates = await call<TelegramUpdate[]>("getUpdates", {
         offset,

@@ -71,12 +71,19 @@ test("expired challenges are visible before cleanup and materialized only once",
   const state = store.snapshot();
   const now = day * 10;
   handleGameInput(state, world, { ...player, command: "/start" }, now);
+  handleGameInput(state, world, { ...player, callback: "hero:vanguard" }, now);
   handleGameInput(state, world, { ...opponent, command: "/start" }, now);
+  handleGameInput(state, world, { ...opponent, callback: "hero:duelist" }, now);
   handleGameInput(state, world, { ...player, command: "/challenge @ivan" }, now);
   const callback = state.outbox.find(({ chatId, keyboard }) =>
     chatId === 2 && keyboard[0]?.[0]?.callback_data.startsWith("accept:"))?.keyboard[0][0].callback_data;
   assert.ok(callback);
   handleGameInput(state, world, { ...opponent, callback }, now + 1000);
+  for (let step = 0; step < 24 && state.fights?.length; step++) {
+    const fight = state.fights?.[0];
+    if (!fight) break;
+    handleGameInput(state, world, { ...player, callback: "act:timeout" }, (fight.roundDeadline ?? now) + 1);
+  }
   handleGameInput(state, world, { ...player, command: "/challenge @ivan" }, now + 1000);
   await store.save(state);
   const expires = now + day + 1000;
@@ -117,7 +124,7 @@ test("webhook retries export one new player, one processed update and a separate
   assert.match(body, /^pomrok_players_new\{window="24h"\} 1$/m);
   assert.match(body, /^pomrok_telegram_updates_total\{transport="webhook",result="processed"\} 1$/m);
   assert.match(body, /^pomrok_telegram_updates_total\{transport="webhook",result="duplicate"\} 1$/m);
-  assert.match(body, /^pomrok_telegram_delivery_duration_count 1$/m);
+  assert.match(body, /^pomrok_telegram_delivery_duration_count 2$/m);
   assert.match(body, /^http_server_request_duration_count\{component="telegram_webhook",http_request_method="POST",http_response_status_code="200",http_route="\/telegram\/webhook"\} 2$/m);
   assert.doesNotMatch(body, /marta|Марта|test-secret/);
 });
@@ -160,7 +167,7 @@ test("Telegram API failures retain the queued reply and expose its age and rate 
   await assert.rejects(deliverTelegramMessage(limited, store, app.log, game), /429/);
   const body = await scrape(metrics);
   assert.match(body, /^pomrok_telegram_api_requests_total\{method="sendMessage",result="429"\} 1$/m);
-  assert.match(body, /^pomrok_telegram_outbox_depth 1$/m);
+  assert.match(body, /^pomrok_telegram_outbox_depth 2$/m);
   const age = /^pomrok_telegram_outbox_oldest_age (\S+)$/m.exec(body)?.[1];
   assert.ok(Number(age) >= 150);
   assert.doesNotMatch(body, /test-token/);
