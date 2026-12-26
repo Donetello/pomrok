@@ -1,0 +1,23 @@
+{
+  "enabledPlugins": {
+    "sdd-engineering@dev-digest-ai-marketplace-stable": true,
+    "engineering-paved-path@dev-digest-ai-marketplace-stable": true,
+    "research-tools@dev-digest-ai-marketplace-stable": true,
+    "architecture-review@dev-digest-ai-marketplace-stable": true
+  },
+  "extraKnownMarketplaces": {
+    "dev-digest-ai-marketplace": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/Donetello/dev-digest-ai-marketplace.git"
+      }
+    },
+    "dev-digest-ai-marketplace-stable": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/Donetello/dev-digest-ai-marketplace.git",
+        "ref": "stable"
+      }
+    }
+  }
+}
