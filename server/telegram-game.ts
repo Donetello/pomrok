@@ -3,6 +3,7 @@ import type { Fight, Mode, World } from "../shared/game.ts";
 import { combatRules, roundLabel } from "../shared/uk.ts";
 import { fight, fightEncounter } from "./combat.ts";
 import { emptyGameTotals } from "./game-totals.ts";
+import { hardestRound } from "./hardest-round.ts";
 import type { Button, Player, State } from "./store.ts";
 
 export type TelegramUser = { id: number; first_name: string; username?: string };
@@ -17,7 +18,7 @@ const menu = [
 ];
 const label = (player: Player) => player.username ? `@${player.username}` : player.name;
 
-function fightPages(result: Fight): string[] {
+export function fightPages(result: Fight): string[] {
   const pages: string[] = [];
   let page = "";
   let previousRound = -1;
@@ -35,6 +36,14 @@ function fightPages(result: Fight): string[] {
   }
   if (page) pages.push(page.trim());
   return pages;
+}
+
+export function resultMessage(result: Fight, kind: Mode | "pvp"): string {
+  const hardest = kind === "bot" && result.winner === "right" ? hardestRound(result) : undefined;
+  const summary = hardest
+    ? `${result.summary}\n${roundLabel(hardest.round)}: ${hardest.start} → ${hardest.end} ОЗ`
+    : result.summary;
+  return result.aftermath ? `${summary}\n\n${result.aftermath}` : summary;
 }
 
 export function handleGameInput(state: State, world: World, input: GameInput, now = Date.now()) {
@@ -65,7 +74,7 @@ export function handleGameInput(state: State, world: World, input: GameInput, no
   const heroFor = (owner: Player) => world.heroes.find(({ id }) => id === owner.heroId) ?? world.heroes[0];
   const combatant = (owner: Player) => ({ ...heroFor(owner), name: label(owner) });
 
-  function finish(result: Fight, challenger: Player, opponent?: Player) {
+  function finish(result: Fight, kind: Mode | "pvp", challenger: Player, opponent?: Player) {
     const report = { id: randomUUID(), language: "uk" as const, summary: result.summary, pages: fightPages(result) };
     const participants = [challenger];
     if (opponent) participants.push(opponent);
@@ -75,8 +84,7 @@ export function handleGameInput(state: State, world: World, input: GameInput, no
       else if (result.winner === side) participant.wins++;
       else participant.losses++;
       participant.lastFight = report;
-      const text = result.aftermath ? `${report.summary}\n\n${result.aftermath}` : report.summary;
-      say(text, [[button("Ходи бою", `log:${report.id}:0`)], ...menu], participant.id);
+      say(resultMessage(result, kind), [[button("Ходи бою", `log:${report.id}:0`)], ...menu], participant.id);
     }
   }
 
@@ -115,7 +123,7 @@ export function handleGameInput(state: State, world: World, input: GameInput, no
       say("Виклик відхилено.");
       say(`${label(currentPlayer)} відхиляє твій виклик.`, menu, challenger.id);
     } else {
-      finish(fight(combatant(challenger), combatant(currentPlayer)), challenger, currentPlayer);
+      finish(fight(combatant(challenger), combatant(currentPlayer)), "pvp", challenger, currentPlayer);
       totals.challenges.accepted++;
       totals.fights.pvp++;
     }
@@ -136,7 +144,7 @@ export function handleGameInput(state: State, world: World, input: GameInput, no
     const encounter = world[action].find(({ id }) => id === value);
     if (!encounter) say("Ця пригода вже недоступна.");
     else {
-      finish(fightEncounter(combatant(currentPlayer), encounter), currentPlayer);
+      finish(fightEncounter(combatant(currentPlayer), encounter), action, currentPlayer);
       totals.fights[action]++;
     }
     return;
